@@ -16,6 +16,7 @@ def test_expert_shapes_select_distinct_dispatchers(monkeypatch, ep_size):
     monkeypatch.setattr(comm, "_MoECommMethods", {})
     monkeypatch.setattr(comm, "_MoECommMethodsByConfig", {})
     monkeypatch.setattr(comm, "_EXTRA_CTX", SimpleNamespace())
+    monkeypatch.setattr(comm, "get_current_vllm_config", lambda: SimpleNamespace(additional_config={}))
     constructors = []
     for name in ("AllGatherCommImpl", "AlltoAllCommImpl", "MC2CommImpl", "FusedMC2CommImpl"):
         constructor = MagicMock(side_effect=lambda config: SimpleNamespace(owner=config))

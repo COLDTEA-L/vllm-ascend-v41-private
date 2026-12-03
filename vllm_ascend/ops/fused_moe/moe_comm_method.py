@@ -19,6 +19,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import torch
+from vllm.config import get_current_vllm_config
 from vllm.logger import logger
 from vllm.model_executor.layers.fused_moe import FusedMoEConfig
 
@@ -26,6 +27,7 @@ from vllm_ascend.ascend_config import get_ascend_config, is_mega_moe_supported
 from vllm_ascend.ascend_forward_context import _EXTRA_CTX, MoECommType
 from vllm_ascend.distributed.parallel_state import get_mc2_group
 from vllm_ascend.ops.fused_moe import moe_utils
+from vllm_ascend.ops.fused_moe.ccu_config import CcuMoeConfig, ccu_options
 from vllm_ascend.ops.fused_moe.dataclass.fused_experts import MoEFusedExpertsInput
 from vllm_ascend.ops.fused_moe.dataclass.moe_mlp import MoEMlpComputeInput, build_mlp_compute_input
 from vllm_ascend.ops.fused_moe.dataclass.prepare_finalize import MoEPrepareOutput
@@ -93,6 +95,11 @@ def setup_moe_comm_method(moe_config):
     else:
         implementations = {MoECommType.ALLGATHER: AllGatherCommImpl}
 
+    if ccu_options(get_current_vllm_config()) is not None:
+        if moe_config.ep_size <= 1:
+            raise ValueError("CCU prefill requires EP>=2")
+        # CCU workers do not create unused MC2/FusedMC2 resources.
+        implementations = {MoECommType.ALLTOALL: AlltoAllCommImpl}
     config_key = _moe_config_key(moe_config)
     for comm_type, implementation_cls in implementations.items():
         cache_key = (comm_type, config_key)
@@ -300,6 +307,19 @@ class AlltoAllCommImpl(MoECommMethod):
         return self.prepare_finalize.pad_and_split_input_ids(input_ids)  # type: ignore[attr-defined]
 
     def _get_token_dispatcher(self):
+        options = ccu_options(get_current_vllm_config())
+        if options is not None:
+            # Lazy import keeps the native backend free of the CCU dependency.
+            from vllm_ascend.ops.fused_moe.ccu_dispatcher import TokenDispatcherWithCcu
+
+            config = CcuMoeConfig.parse(options, self.moe_config.ep_size, self.moe_config.experts_per_token)
+            return TokenDispatcherWithCcu(
+                ccu_config=config,
+                hidden_dim=self.moe_config.hidden_dim,
+                top_k=self.moe_config.experts_per_token,
+                num_experts=self.moe_config.num_experts,
+                num_local_experts=self.moe_config.num_local_experts,
+            )
         return TokenDispatcherWithAll2AllV(
             top_k=self.moe_config.experts_per_token,
             num_experts=self.moe_config.num_experts,

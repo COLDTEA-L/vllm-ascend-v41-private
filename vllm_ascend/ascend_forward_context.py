@@ -17,6 +17,7 @@ from vllm_ascend.device.hardware_profile import (
     MoECommPolicy,
     get_current_hardware_profile,
 )
+from vllm_ascend.ops.fused_moe.ccu_config import ccu_options
 from vllm_ascend.utils import (
     has_layer_idx,
     is_moe_model,
@@ -352,6 +353,11 @@ def select_moe_comm_method(num_tokens: int, vllm_config: VllmConfig) -> MoECommT
     """
     if not is_moe_model(vllm_config):
         return None
+
+    if ccu_options(vllm_config) is not None:
+        # Explicit dedicated-prefill opt-in, independent of local token count.
+        # ALLTOALL selects native preparation/MLP semantics with CCU dispatcher.
+        return MoECommType.ALLTOALL
 
     mc2_tokens_capacity = get_mc2_tokens_capacity()
     moe_comm_policy = get_current_hardware_profile().moe_comm_policy

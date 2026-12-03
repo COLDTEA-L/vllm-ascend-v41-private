@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import torch
@@ -21,6 +22,12 @@ from vllm_ascend.quantization.methods.base import QuantType
 
 class TestMoECommMethod(TestBase):
     def setUp(self):
+        config_patch = patch(
+            "vllm_ascend.ops.fused_moe.moe_comm_method.get_current_vllm_config",
+            return_value=SimpleNamespace(additional_config={}),
+        )
+        config_patch.start()
+        self.addCleanup(config_patch.stop)
         self.mock_ascend_config = MagicMock()
         self.mock_ascend_config.ascend_fusion_config.fusion_ops_gmmswigluquant = False
         self.mock_ascend_config.enable_fused_mc2 = False

@@ -467,6 +467,12 @@ class TokenDispatcherWithAll2AllV(MoETokenDispatcher[MoEAllToAllCombineMetadata]
         backend = self.ep_group._get_backend(torch.device("npu"))
         self.moe_all_to_all_group_name = backend.get_hccl_comm_name(local_rank)
 
+    def _all_to_all(self, tensor, output_splits, input_splits, group):
+        return async_all_to_all(tensor, output_splits, input_splits, group)
+
+    def _gather_expert_counts(self, counts):
+        return gather_from_sequence_parallel_region(counts, group=self.ep_group)
+
     def token_dispatch(
         self,
         token_dispatch_input: MoETokenDispatchInput,
@@ -504,13 +510,13 @@ class TokenDispatcherWithAll2AllV(MoETokenDispatcher[MoEAllToAllCombineMetadata]
             permutated_local_input_tokens, dynamic_scale = DeviceOperator.npu_dynamic_quant(
                 permutated_local_input_tokens, act_quant_type=dst_type, use_mxfp_quant=use_mxfp_quant
             )
-            _, dynamic_scale_after_all2all, permute2_ep_all_to_all_handle = async_all_to_all(
+            _, dynamic_scale_after_all2all, permute2_ep_all_to_all_handle = self._all_to_all(
                 dynamic_scale, output_splits, input_splits, self.ep_group
             )
             permute2_ep_all_to_all_handle.wait()
             dynamic_scale.untyped_storage().resize_(0)
 
-        _, global_input_tokens, permute1_ep_all_to_all_handle = async_all_to_all(
+        _, global_input_tokens, permute1_ep_all_to_all_handle = self._all_to_all(
             permutated_local_input_tokens, output_splits, input_splits, self.ep_group
         )
         permute1_ep_all_to_all_handle.wait()
@@ -558,7 +564,7 @@ class TokenDispatcherWithAll2AllV(MoETokenDispatcher[MoEAllToAllCombineMetadata]
         hidden_states = self._combine_preprocess(hidden_states, combine_metadata)
 
         # 2. AllToAll
-        _, permutated_local_input_tokens, handle = async_all_to_all(
+        _, permutated_local_input_tokens, handle = self._all_to_all(
             hidden_states,
             combine_metadata.input_splits,
             combine_metadata.output_splits,
@@ -621,9 +627,9 @@ class TokenDispatcherWithAll2AllV(MoETokenDispatcher[MoEAllToAllCombineMetadata]
             .numpy()
         )
 
-        num_global_tokens_per_expert = gather_from_sequence_parallel_region(
-            num_local_tokens_per_expert, group=self.ep_group
-        ).reshape(ep_size, self.num_experts)
+        num_global_tokens_per_expert = self._gather_expert_counts(num_local_tokens_per_expert).reshape(
+            ep_size, self.num_experts
+        )
         num_global_tokens_per_local_expert = num_global_tokens_per_expert[
             :, self.local_expert_indices[0] : self.local_expert_indices[-1] + 1
         ]

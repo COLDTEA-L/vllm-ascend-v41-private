@@ -28,6 +28,10 @@ from typing import Any
 # begin-env-vars-definition
 
 env_variables: dict[str, Callable[[], Any]] = {
+    # Read-only mirror of torch_npu's existing option, not a new environment
+    # variable. TASK_QUEUE_ENABLE=0 must be set before Python starts for direct
+    # ctypes stream submission. Default false; non-sensitive.
+    "VLLM_ASCEND_CCU_TASK_QUEUE_DISABLED": lambda: os.getenv("TASK_QUEUE_ENABLE") == "0",
     # max compile thread number for package building. Usually, it is set to
     # the number of CPU cores. If not set, the default value is None, which
     # means all number of CPU cores will be used.
